@@ -9,20 +9,21 @@ export interface ChunkDraft {
 const MAX_CHUNK_CHARS = 1200;
 const OVERLAP_CHARS = 150;
 
+// Each line is a self-contained "label: value; ..." row (see tableFormat.ts), so splitting
+// a large table just means grouping lines into chunks — no header to repeat.
 function splitLargeTable(block: Block): ChunkDraft[] {
   const rows = block.text.split("\n");
-  const header = rows[0];
   const chunks: ChunkDraft[] = [];
-  let current = header;
-  for (const row of rows.slice(1)) {
-    if (current.length + row.length + 1 > MAX_CHUNK_CHARS) {
+  let current = "";
+  for (const row of rows) {
+    if (current && current.length + row.length + 1 > MAX_CHUNK_CHARS) {
       chunks.push({ text: current, isTable: true, pageNumber: block.pageNumber });
-      current = `${header}\n${row}`;
+      current = row;
     } else {
-      current += `\n${row}`;
+      current = current ? `${current}\n${row}` : row;
     }
   }
-  if (current !== header) chunks.push({ text: current, isTable: true, pageNumber: block.pageNumber });
+  if (current) chunks.push({ text: current, isTable: true, pageNumber: block.pageNumber });
   return chunks;
 }
 

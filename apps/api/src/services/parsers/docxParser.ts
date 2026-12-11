@@ -1,12 +1,13 @@
 import mammoth from "mammoth";
 import { parse } from "node-html-parser";
 import type { Block } from "./types.js";
+import { linearizeTable } from "./tableFormat.js";
 
-function tableToMarkdown(tableEl: ReturnType<typeof parse>): string {
-  const rows = tableEl.querySelectorAll("tr").map((tr) =>
-    tr.querySelectorAll("td, th").map((cell) => cell.text.replace(/\s+/g, " ").trim()),
-  );
-  return rows.map((row) => `| ${row.join(" | ")} |`).join("\n");
+function extractTableRows(tableEl: ReturnType<typeof parse>): { rows: string[][]; hasReliableHeader: boolean } {
+  const trs = tableEl.querySelectorAll("tr");
+  const rows = trs.map((tr) => tr.querySelectorAll("td, th").map((cell) => cell.text.replace(/\s+/g, " ").trim()));
+  const hasReliableHeader = trs[0]?.querySelectorAll("th").length > 0;
+  return { rows, hasReliableHeader };
 }
 
 export async function parseDocx(buffer: Buffer): Promise<Block[]> {
@@ -18,8 +19,8 @@ export async function parseDocx(buffer: Buffer): Promise<Block[]> {
     if (!("tagName" in node) || !node.tagName) continue;
     const el = node as unknown as ReturnType<typeof parse>;
     if (el.tagName === "TABLE") {
-      const markdown = tableToMarkdown(el);
-      if (markdown.trim()) blocks.push({ text: markdown, isTable: true });
+      const { rows, hasReliableHeader } = extractTableRows(el);
+      if (rows.length >= 2) blocks.push({ text: linearizeTable(rows, hasReliableHeader), isTable: true });
     } else {
       const text = el.text.replace(/\s+/g, " ").trim();
       if (text) blocks.push({ text, isTable: false });

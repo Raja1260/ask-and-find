@@ -15,7 +15,8 @@ proprietary LLM API required.
   (`qwen2.5:3b` for chat, `nomic-embed-text` for embeddings) — fully local, no API key, no
   proprietary model. Swappable for a hosted *open-weight* model API (Groq/Together/OpenRouter)
   via `LLM_PROVIDER=openai_compatible`.
-- **Deployment:** Docker Compose + Caddy (automatic HTTPS), self-hosted on any VPS.
+- **Deployment:** Docker Compose + Caddy (self-hosted VPS) or Vercel + Render + Neon + Groq
+  (managed, no server to administer) — see "Deploying to a live URL" below.
 
 ## Running it
 
@@ -62,12 +63,26 @@ npm run db:migrate
 npm run dev
 ```
 
-### Deploying to a live URL (self-hosted VPS)
+### Deploying to a live URL
+
+Two paths, depending on whether you want to manage a server:
+
+**Self-hosted VPS** (keeps Ollama, fully self-hosted end to end):
 
 ```bash
 cp .env.example .env   # set DOMAIN, API_DOMAIN, JWT_SECRET, POSTGRES_PASSWORD
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
+
+**Managed platforms, no server to administer** (Vercel + Render + Neon + Groq):
+
+- **Web** → Vercel (`apps/web`, set `NEXT_PUBLIC_API_URL` to the Render API URL)
+- **API** → Render web service (`apps/api`, `npm run build` / `npm start`)
+- **Database** → Neon (Postgres with `pgvector` support, free tier)
+- **LLM** → Groq (`LLM_PROVIDER=openai_compatible`, `OPENAI_COMPATIBLE_BASE_URL=https://api.groq.com/openai/v1`) — Ollama can't run on serverless/managed Node hosting (no persistent multi-GB model process), so this swaps self-hosted Ollama for a *hosted* open-weight model instead. Groq has no embeddings API, so embeddings go to Together AI (`OPENAI_COMPATIBLE_EMBED_BASE_URL=https://api.together.xyz/v1`, model `BAAI/bge-base-en-v1.5` — 768-dim, matches the existing schema). See `apps/api/.env.example` for the full variable list.
+
+This path trades "fully self-hosted" for "nothing to administer" — still an open-weight model
+(not a closed API like GPT/Claude/Gemini), just hosted inference instead of a self-run server.
 
 Caddy automatically provisions TLS certificates for `DOMAIN` and `API_DOMAIN` via Let's
 Encrypt. Point both DNS records at the VPS first.

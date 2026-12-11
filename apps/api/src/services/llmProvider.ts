@@ -22,10 +22,22 @@ class OllamaProvider implements LlmProvider {
   }
 
   async *streamChat(messages: ChatMessage[]): AsyncGenerator<string> {
+    // Ollama defaults to a small runtime context window regardless of what the model
+    // itself supports (qwen2.5:3b supports 32768, but Ollama won't use anywhere near
+    // that unless told to). Measured directly: the same RAG prompt with ~8 retrieved
+    // chunks (~1800 tokens) silently got the wrong chunk's content with no override, and
+    // correctly found the right one once num_ctx was set explicitly. Sized well above our
+    // typical context (TOP_K chunks + system prompt) with headroom, well under the model's
+    // 32768 ceiling.
     const res = await fetch(`${this.base}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: env.OLLAMA_CHAT_MODEL, messages, stream: true }),
+      body: JSON.stringify({
+        model: env.OLLAMA_CHAT_MODEL,
+        messages,
+        stream: true,
+        options: { num_ctx: 8192 },
+      }),
     });
     if (!res.ok || !res.body) throw new Error(`Ollama chat failed: ${res.status} ${await res.text()}`);
 
@@ -50,11 +62,16 @@ class OllamaProvider implements LlmProvider {
 class OpenAiCompatibleProvider implements LlmProvider {
   private base = env.OPENAI_COMPATIBLE_BASE_URL!;
   private key = env.OPENAI_COMPATIBLE_API_KEY!;
+  // Some hosted providers (Groq) serve chat completions but have no embeddings API at
+  // all — falls back to the chat endpoint/key when a separate one isn't configured, for
+  // providers that do serve both from one base URL.
+  private embedBase = env.OPENAI_COMPATIBLE_EMBED_BASE_URL ?? env.OPENAI_COMPATIBLE_BASE_URL!;
+  private embedKey = env.OPENAI_COMPATIBLE_EMBED_API_KEY ?? env.OPENAI_COMPATIBLE_API_KEY!;
 
   async embed(texts: string[]): Promise<number[][]> {
-    const res = await fetch(`${this.base}/embeddings`, {
+    const res = await fetch(`${this.embedBase}/embeddings`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.key}` },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.embedKey}` },
       body: JSON.stringify({ model: env.OPENAI_COMPATIBLE_EMBED_MODEL, input: texts }),
     });
     if (!res.ok) throw new Error(`Embedding provider failed: ${res.status} ${await res.text()}`);

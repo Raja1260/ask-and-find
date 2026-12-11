@@ -62,7 +62,67 @@ caught a *new* self-inflicted regression — an extra "reminder" sentence append
 the question over-anchored the small model into refusing even questions the context clearly
 answered. Removing that line fixed it without reopening the original hole. Verified all three
 cases afterward: relevant question → cited answer, off-topic → refusal, same-domain-but-
-uncovered → refusal. See `services/retrieval.ts` and `services/chatService.ts`.
+uncovered → refusal.
+
+**Third round, found testing a real PDF with a table:** once table extraction was fixed (see
+below), a question about a table's own data still got refused. The retrieved table chunk
+scored *lower* similarity (0.52) than an unrelated chunk in the same short document (0.57) —
+nomic-embed-text doesn't rank "the chunk with the actual numbers" above "a topically-adjacent
+chunk" reliably for this kind of content. The bug wasn't the embedding score itself, though —
+it was the code filtering *individual* chunks below the 0.55 threshold out of the context
+sent to the model. That silently dropped the one chunk with the answer and left only the
+irrelevant one, which is why the model correctly said "I don't have enough information" from
+what it was actually given. Fix: the threshold now gates whether to attempt an answer at all
+(based on the single best-matching chunk), not which of the retrieved chunks the model gets
+to see — once gated open, all retrieved chunks go to the model and the system prompt's own
+per-excerpt relevance judgment does the rest. See `services/chatService.ts`.
+
+**Fourth round, found from real user testing against a dense benchmark PDF (not a document I
+authored myself):** three more real bugs, all caught because a user tried adversarial
+questions against an actual uploaded PDF rather than my own hand-picked test cases.
+
+1. **Wrong answer from table row cross-contamination.** Asked "which severity level applies
+   to degraded API latency," the system confidently answered "SEV-1" — wrong, the document
+   says SEV-2. Root cause: the PDF's severity table had a header *and every row* wrapped
+   across 2+ physical lines (e.g. "SEV-1" and "(Critical)" render as two separate lines,
+   13.5pt apart measured directly from the PDF's text coordinates, vs. ~24.7pt between
+   different rows — a clear, measurable gap). The parser treated every physical line as one
+   full table row, so SEV-2's wrapped continuation line got spliced onto SEV-1's row. Fixed
+   by finding the biggest jump in the sorted list of line-to-line y-gaps (separates
+   "same-row wrap" from "different-row" gaps without a guessed constant, and degrades to
+   "every line is its own row" when a table has no wrapping at all — see
+   `findRowBreakThreshold` in `pdfParser.ts`). This alone fixed the row-mixing but surfaced a
+   second bug: `linearizeTable` used `rows[0]` as the "header" to source labels from, and for
+   this table `rows[0]` was SEV-1's own *data* row (the real header — also wrapped across 5
+   physical lines — never made it into the block). That silently (a) dropped SEV-1's own
+   facts from the output entirely and (b) mislabeled every other row as e.g. "SEV-1
+   (Critical): SEV-2 (High)". Fixed by never trusting any extracted PDF row as a header
+   source — generic `Column N:` labels are used instead, and every row is always included
+   in the output. (docx tables keep real header labels, since mammoth's `<th>` structure is
+   reliable in a way a PDF's wrapped physical lines are not.)
+2. **Citation numbers didn't match the citation list shown in the UI.** The model would cite
+   `[4]` inline, but the rendered citation list only had 2 entries. Cause: the citation list
+   was deduplicated by document+page before rendering, which renumbers it, while the model
+   was told "`[N]` = the Nth excerpt" using the *undeduplicated* raw list. Fixed by never
+   deduplicating citations — one per chunk, same order given to the model, so the numbers
+   always line up. A repeated page in the list is a cosmetic redundancy; a citation number
+   that points at nothing is a trust problem, and the brief is explicit that trust/traceability
+   matters more than tidiness here.
+3. **Ollama silently truncating context.** Several questions needing facts from a chunk placed
+   mid-context (not the top-ranked one) got answered as if that chunk didn't exist, or from a
+   completely unrelated chunk. The LLM call never set `num_ctx` — Ollama defaults to a small
+   runtime context window *regardless of what the model itself supports*
+   (`qwen2.5:3b` supports 32768 tokens, but Ollama won't use anywhere near that unless told
+   to). Verified directly: replayed the exact failing prompt against Ollama's HTTP API with
+   and without `options: { num_ctx: 8192 }` — same prompt, visibly different (and correct)
+   behavior with the override. Fixed in `llmProvider.ts`. This had been silently degrading
+   answers on anything but the smallest test documents since the very first version of this
+   file.
+
+Lesson across all three: my own hand-crafted test cases (a 3-row pricing table, a short HR
+memo) were too clean to catch any of this. Real documents have wrapped table cells and enough
+chunks to actually hit context limits — "write a synthetic test and it passes" is not the same
+bar as "a user's real file works."
 
 **Secondary lesson, same session:** the project folder was renamed while a locally running
 Postgres server (started against the old path) was still live, on the assumption that
@@ -80,10 +140,17 @@ stateful services — don't rename a directory a live stateful process has open,
   add a new provider, implement the same `embed()` / `streamChat()` interface — don't leak
   provider-specific request shapes into callers.
 - `services/parsers/` extracts text (and heuristically detects tables) from PDF/docx/txt.
-  Table detection in PDFs (`pdfParser.ts`) is a layout heuristic based on x-coordinate gaps,
-  not a real layout model — it will misfire on unusual table shapes. This is a known
-  limitation, documented in the README's "risks" section, not a bug to silently "fix" by
-  adding complexity unless asked.
+  Table detection in PDFs (`pdfParser.ts`) learns column x-positions by clustering item
+  start-x across the whole candidate table, then assigns each row's items to the nearest
+  learned column — deliberately *not* a per-row gap threshold, because a long cell value
+  leaves less trailing whitespace than a short one in the same column, which made per-row
+  thresholds merge/split inconsistently row to row (verified empirically, see "Where AI was
+  wrong"). Still a heuristic, not a real layout model — it will misfire on unusual table
+  shapes (merged cells, rotated text). Known limitation, documented in the README's "risks"
+  section.
+- Table rows are linearized as `Label: value; Label: value` (`tableFormat.ts`), not markdown
+  pipe-tables — each line is self-contained (no header to repeat when a table gets split
+  across chunks) and was chosen for retrieval, not just readability.
 - `services/retrieval.ts` always restricts vector search to each document's *active* version
   (`documents.active_version_id`) — this is what makes "don't answer from the old version"
   work. Don't query `chunks` without going through this join.

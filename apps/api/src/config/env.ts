@@ -15,6 +15,11 @@ const schema = z.object({
   OPENAI_COMPATIBLE_API_KEY: z.string().optional(),
   OPENAI_COMPATIBLE_CHAT_MODEL: z.string().optional(),
   OPENAI_COMPATIBLE_EMBED_MODEL: z.string().optional(),
+  // Separate endpoint for embeddings, since some hosted providers (e.g. Groq) serve chat
+  // completions but have no embeddings API at all. Falls back to the chat endpoint/key
+  // above when unset, for providers that do serve both from one base URL.
+  OPENAI_COMPATIBLE_EMBED_BASE_URL: z.string().optional(),
+  OPENAI_COMPATIBLE_EMBED_API_KEY: z.string().optional(),
   WEB_ORIGIN: z.string().default("http://localhost:3000"),
 });
 
