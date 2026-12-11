@@ -50,16 +50,30 @@ function getToken(): string | null {
   return localStorage.getItem("token");
 }
 
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
-  const res = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers: {
-      ...(init?.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init?.headers,
-    },
-  });
+  const headers = {
+    ...(init?.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...init?.headers,
+  };
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { ...init, headers });
+  } catch {
+    // A free-tier Render instance that's been idle 15+ min fails the very first request
+    // while it cold-starts, which the browser reports as a generic network/CORS-looking
+    // failure rather than a slow response. One retry after the typical wake-up window
+    // covers that case without adding retry logic to every call site.
+    await wait(5000);
+    res = await fetch(`${API_URL}${path}`, { ...init, headers });
+  }
+
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(typeof body.error === "string" ? body.error : "Request failed");
