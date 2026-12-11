@@ -1,23 +1,8 @@
 services:
-  - type: pserv
-    name: ask-and-find-ollama-embed
-    runtime: docker
-    plan: starter
-    region: oregon
-    dockerfilePath: ./infra/ollama-embed/Dockerfile
-    dockerContext: ./infra/ollama-embed
-    disk:
-      name: ollama-models
-      mountPath: /root/.ollama
-      sizeGB: 1
-    envVars:
-      - key: OLLAMA_KEEP_ALIVE
-        value: -1
-
   - type: web
     name: ask-and-find-api
     runtime: node
-    plan: starter
+    plan: free
     region: oregon
     rootDir: .
     buildCommand: npm install && npm run build --workspace=packages/shared && npm run build --workspace=apps/api
@@ -37,14 +22,11 @@ services:
       - key: OPENAI_COMPATIBLE_CHAT_MODEL
         value: llama-3.3-70b-versatile
       - key: EMBED_PROVIDER
-        value: ollama
-      - key: OLLAMA_EMBED_MODEL
-        value: nomic-embed-text
-      - key: OLLAMA_BASE_URL
-        fromService:
-          name: ask-and-find-ollama-embed
-          type: pserv
-          property: hostport
+        value: cohere
+      - key: COHERE_EMBED_MODEL
+        value: embed-v5.0-fast
+      - key: COHERE_API_KEY
+        sync: false
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET

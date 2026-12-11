@@ -14,12 +14,11 @@ proprietary LLM API required.
 - **LLM + embeddings:** [Ollama](https://ollama.com), running open-weight models
   (`qwen2.5:3b` for chat, `nomic-embed-text` for embeddings) — fully local, no API key, no
   proprietary model. Chat and embeddings are selected independently
-  (`LLM_PROVIDER` / `EMBED_PROVIDER`), so chat alone can swap to a hosted *open-weight* model
-  API (Groq/OpenRouter) while embeddings stay self-hosted.
-- **Deployment:** Docker Compose + Caddy (self-hosted VPS, everything on one box) or
-  Vercel + Render + Neon + Groq (managed, no server to administer — chat goes to Groq,
-  embeddings stay self-hosted on a second Render service running Ollama) — see
-  "Deploying to a live URL" below.
+  (`LLM_PROVIDER` / `EMBED_PROVIDER`), so each can swap to a different hosted *open-weight*
+  model API when self-hosting isn't available or affordable.
+- **Deployment:** Docker Compose + Caddy (self-hosted VPS, everything on one box, fully
+  self-hosted) or Vercel + Render + Neon + Groq + Cohere (managed, no server to administer,
+  $0 cost) — see "Deploying to a live URL" below.
 
 ## Running it
 
@@ -77,21 +76,32 @@ cp .env.example .env   # set DOMAIN, API_DOMAIN, JWT_SECRET, POSTGRES_PASSWORD
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-**Managed platforms, no server to administer** (Vercel + Render + Neon + Groq):
+**Managed platforms, no server to administer, $0 cost** (Vercel + Render + Neon + Groq + Cohere):
 
 - **Web** → Vercel (`apps/web`, set `NEXT_PUBLIC_API_URL` to the Render API URL)
-- **API** → Render web service (`apps/api`, `npm run build` / `npm start`)
+- **API** → Render web service, Free plan (`apps/api`, `npm run build` / `npm start`) — a
+  persistent Node process, not serverless, which is required: ingestion runs on an in-process
+  background queue (see "Decisions" below) that assumes a long-running server. This is also
+  why the API can't move to Vercel — Vercel only runs stateless serverless functions, which
+  would drop in-progress ingestion and uploaded files on the floor between invocations.
 - **Database** → Neon (Postgres with `pgvector` support, free tier)
-- **Chat** → Groq (`LLM_PROVIDER=openai_compatible`, `OPENAI_COMPATIBLE_BASE_URL=https://api.groq.com/openai/v1`) — Ollama can't run a 3-4GB chat model on serverless/managed Node hosting, so this swaps self-hosted Ollama for a *hosted* open-weight model instead (Llama 3.3, not a closed API like GPT/Claude/Gemini).
-- **Embeddings** → a second Render service running Ollama's `nomic-embed-text` directly (`EMBED_PROVIDER=ollama`, `infra/ollama-embed/`) — unlike the chat model, the embedding model is only ~274MB and runs fine on a small Render instance, so embeddings stay genuinely self-hosted (open-weight model *and* self-run inference) rather than going to a third hosted provider. `render.yaml` wires the API's `OLLAMA_BASE_URL` to this service automatically via Render's internal networking.
+- **Chat** → Groq (`LLM_PROVIDER=openai_compatible`, free tier, no card) — Ollama can't run a
+  3-4GB chat model on a small managed instance, so this swaps self-hosted Ollama for a
+  *hosted* open-weight model instead (Llama 3.3, not a closed API like GPT/Claude/Gemini).
+- **Embeddings** → Cohere (`EMBED_PROVIDER=cohere`), free trial key, no card required — Groq
+  has no embeddings API at all. Self-hosting the embedding model instead (a second Render
+  service running Ollama) was tried and reverted: Render only offers private services on a
+  paid plan, which failed the $0 constraint. Together AI's embeddings API was also considered
+  and reverted for the same reason (requires a card). `output_dimension` is set to match the
+  existing `vector(768)` column, so no schema migration was needed to switch providers.
 
-`render.yaml` defines both Render services as a Blueprint — deploying it creates them together
-with the non-secret env vars pre-filled; only secrets (`DATABASE_URL`, `JWT_SECRET`,
-`OPENAI_COMPATIBLE_API_KEY`, `WEB_ORIGIN`) need to be entered by hand. See
-`apps/api/.env.example` for the full variable list.
+See `apps/api/.env.example` for the full variable list and `render.yaml` for the Blueprint —
+only secrets (`DATABASE_URL`, `JWT_SECRET`, `OPENAI_COMPATIBLE_API_KEY`, `COHERE_API_KEY`,
+`WEB_ORIGIN`) need to be entered by hand.
 
-This path trades "fully self-hosted" for "nothing to administer" for the chat model specifically
-— embeddings remain self-hosted since that model is small enough to make that practical.
+This path trades "fully self-hosted" for "nothing to administer, nothing to pay for" — both
+the chat and embedding models are still open-weight, just hosted by someone else for free
+rather than run on infrastructure we administer ourselves.
 
 Caddy automatically provisions TLS certificates for `DOMAIN` and `API_DOMAIN` via Let's
 Encrypt. Point both DNS records at the VPS first.
@@ -158,12 +168,12 @@ Deleting a version or document removes the database rows (which cascade to their
   weaker than a frontier hosted model on harder multi-hop or compound questions — verified
   directly (see "Biggest risks" below), not just assumed. Mitigated by keeping the system
   prompt strict about only answering from retrieved context (small models are more reliable
-  at "stay grounded" than at "reason well"). For managed deployments, `LLM_PROVIDER` swaps
-  chat to a hosted *open-weight* model (Groq) — the chat model is too large (1.9GB+) to run
-  reliably on a small managed instance. `EMBED_PROVIDER` stays `ollama` independently, since
-  the embedding model is small enough (~274MB) that Ollama can still run it on a managed
-  instance (just one Render manages instead of a VPS you'd patch yourself) — see "Deploying
-  to a live URL".
+  at "stay grounded" than at "reason well"). For managed deployments, `LLM_PROVIDER` and
+  `EMBED_PROVIDER` independently swap chat and embeddings to separate hosted *open-weight*
+  model APIs (Groq, Cohere) — neither self-hosted Ollama option (chat or embeddings) is
+  practical on a $0 managed plan: chat needs a GPU/enough RAM for a 1.9GB+ model, and
+  self-hosting even the small embedding model would need a paid Render private service — see
+  "Deploying to a live URL".
 - **Heuristic PDF table detection instead of a layout-ML model or a hosted parsing API.**
   Keeps the whole stack open source and dependency-light. Handles tables whose rows wrap
   across multiple physical lines (common in real documents — verified against a real PDF,

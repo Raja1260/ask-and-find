@@ -7,14 +7,18 @@ Guidance for AI coding assistants (Claude Code, Cursor, etc.) working in this re
 Ask&Find — a RAG "chat with your documents" app. TypeScript monorepo: Next.js + Tailwind
 frontend (`apps/web`), Express backend (`apps/api`), shared types (`packages/shared`).
 Everything is open source: Postgres+pgvector for storage/vector search, open-weight models
-for LLM + embeddings (no proprietary API calls, and no closed-source inference infra for
-embeddings even in the managed path — see below). Two deployment paths: self-hosted VPS via
-Docker Compose + Caddy (Ollama runs locally, serving both chat and embeddings), or managed
-platforms — Vercel (web) + Render (API + a second Render service running Ollama for
-embeddings) + Neon (Postgres) + Groq (chat only — hosted open-weight model, since the 1.9GB+
-chat model can't run reliably on a small managed instance the way the ~274MB embedding model
-can). `LLM_PROVIDER` and `EMBED_PROVIDER` are independent env vars for exactly this reason —
-see `services/llmProvider.ts`. See the README's "Deploying to a live URL" for exact env vars.
+for LLM + embeddings (no proprietary API calls). Two deployment paths: self-hosted VPS via
+Docker Compose + Caddy (Ollama runs locally, serving both chat and embeddings — fully
+self-hosted, no third party in the inference path at all), or managed platforms — Vercel
+(web) + Render (API) + Neon (Postgres) + Groq (chat) + Cohere (embeddings). The managed path
+optimizes for $0 cost, not self-hosted purity: both chat and embeddings go to a hosted
+provider there because self-hosting either on Render would require a paid plan (chat needs
+more RAM than a free instance has; embeddings would need a paid private service). Both
+providers still serve/are open-weight-adjacent in spirit (Groq serves Llama, an open-weight
+model) or are at least free-tier-with-no-card (Cohere's trial key) — the hosting companies
+themselves are ordinary closed-source SaaS, same as any cloud provider. `LLM_PROVIDER` and
+`EMBED_PROVIDER` are independent env vars so each can point at a different backend — see
+`services/llmProvider.ts`. See the README's "Deploying to a live URL" for exact env vars.
 
 ## Hard constraints (do not relax these without being asked)
 
@@ -143,11 +147,10 @@ stateful services — don't rename a directory a live stateful process has open,
 ## Architecture notes for future changes
 
 - `services/llmProvider.ts` is the only place that talks to an LLM/embedding backend. If you
-  add a new provider, implement the same `embed()` / `streamChat()` interface — don't leak
-  provider-specific request shapes into callers. `LLM_PROVIDER` (chat) and `EMBED_PROVIDER`
-  (embeddings) pick their implementations independently — `OLLAMA_BASE_URL` also accepts a
-  bare `host:port` (no scheme) so it can be wired directly from Render's Blueprint
-  `fromService` property without a manual post-deploy edit.
+  add a new provider, implement `EmbedProvider` and/or the full `LlmProvider` interface as
+  needed — don't leak provider-specific request shapes into callers. `LLM_PROVIDER` (chat)
+  and `EMBED_PROVIDER` (embeddings) pick their implementations independently, so e.g. chat
+  and embeddings can each point at a different hosted provider (see "What this is" above).
 - `services/parsers/` extracts text (and heuristically detects tables) from PDF/docx/txt.
   Table detection in PDFs (`pdfParser.ts`) is two-step: (1) learns column x-positions by
   clustering item start-x across the whole candidate table and assigns each row's items to

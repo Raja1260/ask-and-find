@@ -7,13 +7,12 @@ interface LlmProvider {
   streamChat(messages: ChatMessage[]): AsyncGenerator<string>;
 }
 
+interface EmbedProvider {
+  embed(texts: string[]): Promise<number[][]>;
+}
+
 class OllamaProvider implements LlmProvider {
-  // Render's Blueprint fromService wiring hands us a bare "host:port" (no scheme) for
-  // internal service-to-service calls, unlike the "http://host:port" default used for
-  // local dev — normalize so both forms work without a manual post-deploy edit.
-  private base = /^https?:\/\//.test(env.OLLAMA_BASE_URL)
-    ? env.OLLAMA_BASE_URL
-    : `http://${env.OLLAMA_BASE_URL}`;
+  private base = env.OLLAMA_BASE_URL;
 
   async embed(texts: string[]): Promise<number[][]> {
     const res = await fetch(`${this.base}/api/embed`, {
@@ -114,13 +113,42 @@ class OpenAiCompatibleProvider implements LlmProvider {
   }
 }
 
+// Cohere's embed API is request/response-shape-incompatible with the OpenAI-compatible
+// `/embeddings` endpoint (nested `embeddings.float`, requires `input_type`), so it gets its
+// own class rather than reusing OpenAiCompatibleProvider. Used for embeddings only — Cohere's
+// free trial key has no equivalent free chat tier worth adding here.
+class CohereProvider implements EmbedProvider {
+  async embed(texts: string[]): Promise<number[][]> {
+    const res = await fetch("https://api.cohere.com/v2/embed", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.COHERE_API_KEY}` },
+      body: JSON.stringify({
+        model: env.COHERE_EMBED_MODEL,
+        texts,
+        input_type: "search_document",
+        embedding_types: ["float"],
+        // Matches EMBEDDING_DIM/vector(768) without a migration — embed-v5.0-fast supports
+        // selectable Matryoshka dimensions instead of a fixed output size.
+        output_dimension: env.EMBEDDING_DIM,
+      }),
+    });
+    if (!res.ok) throw new Error(`Cohere embed failed: ${res.status} ${await res.text()}`);
+    const data = (await res.json()) as { embeddings: { float: number[][] } };
+    return data.embeddings.float;
+  }
+}
+
 // Chat and embeddings are selected independently (EMBED_PROVIDER falls back to
-// LLM_PROVIDER) so e.g. chat can run on a hosted provider while embeddings stay on a
-// self-hosted Ollama instance, without either provider having to implement both.
+// LLM_PROVIDER) so e.g. chat can run on one hosted provider while embeddings run on
+// another (Groq has no embeddings API at all), without either provider having to
+// implement both.
 const ollama = new OllamaProvider();
 const openAiCompatible = new OpenAiCompatibleProvider();
+const cohere = new CohereProvider();
 const chatImpl = env.LLM_PROVIDER === "openai_compatible" ? openAiCompatible : ollama;
-const embedImpl = (env.EMBED_PROVIDER ?? env.LLM_PROVIDER) === "openai_compatible" ? openAiCompatible : ollama;
+const embedProviderName = env.EMBED_PROVIDER ?? env.LLM_PROVIDER;
+const embedImpl: EmbedProvider =
+  embedProviderName === "cohere" ? cohere : embedProviderName === "openai_compatible" ? openAiCompatible : ollama;
 
 export const llm: LlmProvider = {
   embed: (texts) => embedImpl.embed(texts),
