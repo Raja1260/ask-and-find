@@ -92,14 +92,21 @@ Encrypt. Point both DNS records at the VPS first.
 1. **Upload** — a file is stored on disk and a `document_versions` row is created with
    status `pending`. The upload request returns immediately; parsing happens in the
    background (an in-process queue, see "Decisions" below).
-2. **Parse** — PDFs are parsed with `pdfjs-dist` at the text-position level, so paragraphs
-   and tables can be told apart by looking at horizontal gaps between text runs (tables
-   are rendered to Markdown so the LLM can read them as structured data, not scrambled
-   text). `.docx` tables come through `mammoth` as real HTML `<table>` elements, which are
-   converted to Markdown directly. `.txt` is split on blank lines.
+2. **Parse** — PDFs are parsed with `pdfjs-dist` at the text-position level: paragraphs and
+   tables are told apart by horizontal gaps between text runs, and table rows that wrap
+   across multiple physical lines are re-merged using the actual vertical gap between lines
+   (wrapped lines sit much closer together than genuinely different rows — measured
+   directly, not guessed). Table rows are linearized as `Column 1: value; Column 2: value`
+   (not Markdown) — this reads better for a small embedding model and keeps each row
+   self-contained with no dependency on a header being extracted correctly, since PDF table
+   headers that wrap across lines can't always be reliably captured (see `CLAUDE.md`).
+   `.docx` tables come through `mammoth` as real HTML `<table>` elements; if the table uses
+   real `<th>` header cells, those become the labels instead of generic column numbers,
+   since that structure is reliable in a way a PDF's wrapped physical lines are not.
+   `.txt` is split on blank lines.
 3. **Chunk** — paragraphs are grouped into ~1200-character chunks with overlap; tables are
-   kept as atomic chunks (or split by row with the header repeated, if huge) so a table
-   never gets silently sliced in half.
+   kept as atomic chunks, or split by row if huge (each row line is already self-contained,
+   so nothing needs to be repeated across the split).
 4. **Embed** — each chunk is embedded with `nomic-embed-text` via Ollama and stored in
    Postgres as a `vector(768)` column, indexed with `pgvector`'s HNSW index.
 5. **Chat** — a question is embedded, the closest chunks are retrieved (filtered to the
@@ -137,14 +144,20 @@ Deleting a version or document removes the database rows (which cascade to their
 - **pgvector instead of a dedicated vector database.** One fewer moving part to deploy and
   secure, and per-user filtering is a plain SQL `WHERE user_id = ...` instead of a separate
   metadata-filtering API.
-- **Ollama (open-weight models) instead of a hosted provider.** Chosen for being fully open
-  source and self-hostable. Trade-off: a 3B model is noticeably weaker than a frontier hosted
-  model, especially on harder multi-hop questions — mitigated by keeping the system prompt
-  strict about only answering from retrieved context (small models are more reliable at "stay
-  grounded" than at "reason well").
+- **Ollama (open-weight models), self-hosted by default.** Chosen for local dev/self-hosted
+  deployment being fully open source with no API key. Trade-off: a 3B model is noticeably
+  weaker than a frontier hosted model on harder multi-hop or compound questions — verified
+  directly (see "Biggest risks" below), not just assumed. Mitigated by keeping the system
+  prompt strict about only answering from retrieved context (small models are more reliable
+  at "stay grounded" than at "reason well"). For deployments without a server to run Ollama
+  on, the same code path swaps to a hosted *open-weight* model (Groq) via one env var — see
+  "Deploying to a live URL".
 - **Heuristic PDF table detection instead of a layout-ML model or a hosted parsing API.**
-  Keeps the whole stack open source and dependency-light. It works well for clearly
-  columnar tables but will misfire on merged cells, rotated text, or multi-line cells.
+  Keeps the whole stack open source and dependency-light. Handles tables whose rows wrap
+  across multiple physical lines (common in real documents — verified against a real PDF,
+  not just a clean synthetic test) by measuring actual line-to-line gaps rather than
+  assuming one line is one row. Still a heuristic, not a layout model: it will misfire on
+  merged cells, rotated text, or tables with no clear spatial gaps between columns.
 
 ## What was chosen not to build, and why
 
@@ -162,15 +175,27 @@ Deleting a version or document removes the database rows (which cascade to their
 
 ## Biggest risks
 
-1. **Table-extraction heuristic is not bulletproof.** Complex or unusually formatted tables
-   may parse as garbled text rather than a clean Markdown table, degrading answer quality on
-   that content specifically (the rest of the document is unaffected).
-2. **Small local LLM ceiling.** `qwen2.5:3b` is fast and cheap to self-host but will
-   sometimes misread context or answer imprecisely on genuinely hard questions, compared to
-   a frontier hosted model. The system prompt is tuned to make it say "I don't know" rather
-   than hallucinate, but it's not perfect.
+1. **Table-extraction heuristic is not bulletproof.** It correctly handles rows that wrap
+   across multiple physical lines (verified against a real multi-page PDF with wrapped
+   headers and wrapped cells, where an earlier version of this code briefly produced a
+   genuinely wrong answer by splicing two rows together — see `CLAUDE.md`). It will still
+   misfire on merged cells, rotated text, or layouts with no clear spatial gap between
+   columns, degrading answer quality on that specific content (the rest of the document is
+   unaffected).
+2. **Small LLM ceiling on compound/multi-hop questions.** Single-fact lookups and direct
+   table extraction come through reliably in testing. Questions requiring combining two
+   separate rules (e.g. "how much can they claim for X, and what approval step applies to
+   Y") sometimes still get an incomplete or refused answer with the default 3B model — this
+   is a genuine model-capability ceiling, not something further prompting fully resolves.
+   Swapping to a larger model (self-hosted or hosted) trades resource cost/latency for
+   better multi-hop reasoning.
 3. **Single-instance ingestion queue.** An API process crash mid-ingestion leaves a version
    stuck in `processing`; the user would need to re-upload. No automatic retry/resume yet.
 4. **No virus/malware scanning on uploads.** Uploaded files are parsed directly; a
    maliciously crafted PDF could in principle attempt to exploit a parser vulnerability.
    Mitigated by using well-maintained open-source parsers, but not eliminated.
+5. **No automated post-generation fact-checking.** The system prompt instructs the model to
+   only answer from retrieved context, but nothing independently verifies that a generated
+   answer is actually supported by it before showing it to the user — the strict prompt is
+   the only defense against hallucination. A dedicated groundedness-checking model (e.g.
+   Bespoke-MiniCheck) as a second pass was considered but not implemented in this version.

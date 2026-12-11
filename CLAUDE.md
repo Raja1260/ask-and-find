@@ -6,9 +6,12 @@ Guidance for AI coding assistants (Claude Code, Cursor, etc.) working in this re
 
 Ask&Find — a RAG "chat with your documents" app. TypeScript monorepo: Next.js + Tailwind
 frontend (`apps/web`), Express backend (`apps/api`), shared types (`packages/shared`).
-Everything is open source and self-hostable: Postgres+pgvector for storage/vector search,
-Ollama for LLM + embeddings (open-weight models, no proprietary API calls), Docker Compose
-+ Caddy for deployment.
+Everything is open source: Postgres+pgvector for storage/vector search, open-weight models
+for LLM + embeddings (no proprietary API calls). Two deployment paths: self-hosted VPS via
+Docker Compose + Caddy (Ollama runs locally), or managed platforms — Vercel (web) + Render
+(API) + Neon (Postgres) + Groq (chat, hosted open-weight model, since Ollama can't run on
+serverless/managed Node hosting) + Together AI (embeddings, since Groq has no embeddings
+API at all). See the README's "Deploying to a live URL" for exact env vars.
 
 ## Hard constraints (do not relax these without being asked)
 
@@ -140,17 +143,26 @@ stateful services — don't rename a directory a live stateful process has open,
   add a new provider, implement the same `embed()` / `streamChat()` interface — don't leak
   provider-specific request shapes into callers.
 - `services/parsers/` extracts text (and heuristically detects tables) from PDF/docx/txt.
-  Table detection in PDFs (`pdfParser.ts`) learns column x-positions by clustering item
-  start-x across the whole candidate table, then assigns each row's items to the nearest
-  learned column — deliberately *not* a per-row gap threshold, because a long cell value
-  leaves less trailing whitespace than a short one in the same column, which made per-row
-  thresholds merge/split inconsistently row to row (verified empirically, see "Where AI was
-  wrong"). Still a heuristic, not a real layout model — it will misfire on unusual table
-  shapes (merged cells, rotated text). Known limitation, documented in the README's "risks"
-  section.
-- Table rows are linearized as `Label: value; Label: value` (`tableFormat.ts`), not markdown
-  pipe-tables — each line is self-contained (no header to repeat when a table gets split
-  across chunks) and was chosen for retrieval, not just readability.
+  Table detection in PDFs (`pdfParser.ts`) is two-step: (1) learns column x-positions by
+  clustering item start-x across the whole candidate table and assigns each row's items to
+  the nearest learned column — deliberately *not* a per-row gap threshold, because a long
+  cell value leaves less trailing whitespace than a short one in the same column, which made
+  per-row thresholds merge/split inconsistently row to row; (2) merges physical lines that
+  are a wrapped continuation of the same logical row by finding the biggest jump in
+  line-to-line y-gaps (`findRowBreakThreshold`) — without this, a row that wraps across 2+
+  lines gets split into multiple fake rows and can splice onto its neighbor (see "Where AI
+  was wrong"). Still a heuristic, not a real layout model — it will misfire on merged cells,
+  rotated text, or layouts with no clear spatial gap between columns. Known limitation,
+  documented in the README's "risks" section.
+- Table rows are linearized via `linearizeTable()` (`tableFormat.ts`) as `Column N: value`
+  by default — generic labels, not markdown pipe-tables, and *not* real header text, because
+  a PDF table's actual header row can fail to be captured reliably (it can wrap across even
+  more physical lines than data rows) and a wrongly-trusted header silently drops that row's
+  data and mislabels every other row (see "Where AI was wrong"). Real header labels (e.g.
+  `Plan Tier: Starter`) are only used when the caller passes `hasReliableHeader: true` —
+  currently only `docxParser.ts`, since mammoth's `<th>` structure is trustworthy in a way a
+  PDF's wrapped physical lines are not. Each output line is self-contained regardless (no
+  header to repeat when a table gets split across chunks).
 - `services/retrieval.ts` always restricts vector search to each document's *active* version
   (`documents.active_version_id`) — this is what makes "don't answer from the old version"
   work. Don't query `chunks` without going through this join.
