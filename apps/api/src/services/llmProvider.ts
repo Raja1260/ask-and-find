@@ -8,7 +8,12 @@ interface LlmProvider {
 }
 
 class OllamaProvider implements LlmProvider {
-  private base = env.OLLAMA_BASE_URL;
+  // Render's Blueprint fromService wiring hands us a bare "host:port" (no scheme) for
+  // internal service-to-service calls, unlike the "http://host:port" default used for
+  // local dev — normalize so both forms work without a manual post-deploy edit.
+  private base = /^https?:\/\//.test(env.OLLAMA_BASE_URL)
+    ? env.OLLAMA_BASE_URL
+    : `http://${env.OLLAMA_BASE_URL}`;
 
   async embed(texts: string[]): Promise<number[][]> {
     const res = await fetch(`${this.base}/api/embed`, {
@@ -109,8 +114,18 @@ class OpenAiCompatibleProvider implements LlmProvider {
   }
 }
 
-export const llm: LlmProvider =
-  env.LLM_PROVIDER === "openai_compatible" ? new OpenAiCompatibleProvider() : new OllamaProvider();
+// Chat and embeddings are selected independently (EMBED_PROVIDER falls back to
+// LLM_PROVIDER) so e.g. chat can run on a hosted provider while embeddings stay on a
+// self-hosted Ollama instance, without either provider having to implement both.
+const ollama = new OllamaProvider();
+const openAiCompatible = new OpenAiCompatibleProvider();
+const chatImpl = env.LLM_PROVIDER === "openai_compatible" ? openAiCompatible : ollama;
+const embedImpl = (env.EMBED_PROVIDER ?? env.LLM_PROVIDER) === "openai_compatible" ? openAiCompatible : ollama;
+
+export const llm: LlmProvider = {
+  embed: (texts) => embedImpl.embed(texts),
+  streamChat: (messages) => chatImpl.streamChat(messages),
+};
 
 export async function completeChat(messages: ChatMessage[]): Promise<string> {
   let out = "";

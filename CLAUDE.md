@@ -7,11 +7,14 @@ Guidance for AI coding assistants (Claude Code, Cursor, etc.) working in this re
 Ask&Find — a RAG "chat with your documents" app. TypeScript monorepo: Next.js + Tailwind
 frontend (`apps/web`), Express backend (`apps/api`), shared types (`packages/shared`).
 Everything is open source: Postgres+pgvector for storage/vector search, open-weight models
-for LLM + embeddings (no proprietary API calls). Two deployment paths: self-hosted VPS via
-Docker Compose + Caddy (Ollama runs locally), or managed platforms — Vercel (web) + Render
-(API) + Neon (Postgres) + Groq (chat, hosted open-weight model, since Ollama can't run on
-serverless/managed Node hosting) + Together AI (embeddings, since Groq has no embeddings
-API at all). See the README's "Deploying to a live URL" for exact env vars.
+for LLM + embeddings (no proprietary API calls, and no closed-source inference infra for
+embeddings even in the managed path — see below). Two deployment paths: self-hosted VPS via
+Docker Compose + Caddy (Ollama runs locally, serving both chat and embeddings), or managed
+platforms — Vercel (web) + Render (API + a second Render service running Ollama for
+embeddings) + Neon (Postgres) + Groq (chat only — hosted open-weight model, since the 1.9GB+
+chat model can't run reliably on a small managed instance the way the ~274MB embedding model
+can). `LLM_PROVIDER` and `EMBED_PROVIDER` are independent env vars for exactly this reason —
+see `services/llmProvider.ts`. See the README's "Deploying to a live URL" for exact env vars.
 
 ## Hard constraints (do not relax these without being asked)
 
@@ -141,7 +144,10 @@ stateful services — don't rename a directory a live stateful process has open,
 
 - `services/llmProvider.ts` is the only place that talks to an LLM/embedding backend. If you
   add a new provider, implement the same `embed()` / `streamChat()` interface — don't leak
-  provider-specific request shapes into callers.
+  provider-specific request shapes into callers. `LLM_PROVIDER` (chat) and `EMBED_PROVIDER`
+  (embeddings) pick their implementations independently — `OLLAMA_BASE_URL` also accepts a
+  bare `host:port` (no scheme) so it can be wired directly from Render's Blueprint
+  `fromService` property without a manual post-deploy edit.
 - `services/parsers/` extracts text (and heuristically detects tables) from PDF/docx/txt.
   Table detection in PDFs (`pdfParser.ts`) is two-step: (1) learns column x-positions by
   clustering item start-x across the whole candidate table and assigns each row's items to

@@ -13,10 +13,13 @@ proprietary LLM API required.
 - **Database:** PostgreSQL + `pgvector` (storage + vector search in one place)
 - **LLM + embeddings:** [Ollama](https://ollama.com), running open-weight models
   (`qwen2.5:3b` for chat, `nomic-embed-text` for embeddings) — fully local, no API key, no
-  proprietary model. Swappable for a hosted *open-weight* model API (Groq/Together/OpenRouter)
-  via `LLM_PROVIDER=openai_compatible`.
-- **Deployment:** Docker Compose + Caddy (self-hosted VPS) or Vercel + Render + Neon + Groq
-  (managed, no server to administer) — see "Deploying to a live URL" below.
+  proprietary model. Chat and embeddings are selected independently
+  (`LLM_PROVIDER` / `EMBED_PROVIDER`), so chat alone can swap to a hosted *open-weight* model
+  API (Groq/OpenRouter) while embeddings stay self-hosted.
+- **Deployment:** Docker Compose + Caddy (self-hosted VPS, everything on one box) or
+  Vercel + Render + Neon + Groq (managed, no server to administer — chat goes to Groq,
+  embeddings stay self-hosted on a second Render service running Ollama) — see
+  "Deploying to a live URL" below.
 
 ## Running it
 
@@ -79,10 +82,16 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 - **Web** → Vercel (`apps/web`, set `NEXT_PUBLIC_API_URL` to the Render API URL)
 - **API** → Render web service (`apps/api`, `npm run build` / `npm start`)
 - **Database** → Neon (Postgres with `pgvector` support, free tier)
-- **LLM** → Groq (`LLM_PROVIDER=openai_compatible`, `OPENAI_COMPATIBLE_BASE_URL=https://api.groq.com/openai/v1`) — Ollama can't run on serverless/managed Node hosting (no persistent multi-GB model process), so this swaps self-hosted Ollama for a *hosted* open-weight model instead. Groq has no embeddings API, so embeddings go to Together AI (`OPENAI_COMPATIBLE_EMBED_BASE_URL=https://api.together.xyz/v1`, model `BAAI/bge-base-en-v1.5` — 768-dim, matches the existing schema). See `apps/api/.env.example` for the full variable list.
+- **Chat** → Groq (`LLM_PROVIDER=openai_compatible`, `OPENAI_COMPATIBLE_BASE_URL=https://api.groq.com/openai/v1`) — Ollama can't run a 3-4GB chat model on serverless/managed Node hosting, so this swaps self-hosted Ollama for a *hosted* open-weight model instead (Llama 3.3, not a closed API like GPT/Claude/Gemini).
+- **Embeddings** → a second Render service running Ollama's `nomic-embed-text` directly (`EMBED_PROVIDER=ollama`, `infra/ollama-embed/`) — unlike the chat model, the embedding model is only ~274MB and runs fine on a small Render instance, so embeddings stay genuinely self-hosted (open-weight model *and* self-run inference) rather than going to a third hosted provider. `render.yaml` wires the API's `OLLAMA_BASE_URL` to this service automatically via Render's internal networking.
 
-This path trades "fully self-hosted" for "nothing to administer" — still an open-weight model
-(not a closed API like GPT/Claude/Gemini), just hosted inference instead of a self-run server.
+`render.yaml` defines both Render services as a Blueprint — deploying it creates them together
+with the non-secret env vars pre-filled; only secrets (`DATABASE_URL`, `JWT_SECRET`,
+`OPENAI_COMPATIBLE_API_KEY`, `WEB_ORIGIN`) need to be entered by hand. See
+`apps/api/.env.example` for the full variable list.
+
+This path trades "fully self-hosted" for "nothing to administer" for the chat model specifically
+— embeddings remain self-hosted since that model is small enough to make that practical.
 
 Caddy automatically provisions TLS certificates for `DOMAIN` and `API_DOMAIN` via Let's
 Encrypt. Point both DNS records at the VPS first.
@@ -149,9 +158,12 @@ Deleting a version or document removes the database rows (which cascade to their
   weaker than a frontier hosted model on harder multi-hop or compound questions — verified
   directly (see "Biggest risks" below), not just assumed. Mitigated by keeping the system
   prompt strict about only answering from retrieved context (small models are more reliable
-  at "stay grounded" than at "reason well"). For deployments without a server to run Ollama
-  on, the same code path swaps to a hosted *open-weight* model (Groq) via one env var — see
-  "Deploying to a live URL".
+  at "stay grounded" than at "reason well"). For managed deployments, `LLM_PROVIDER` swaps
+  chat to a hosted *open-weight* model (Groq) — the chat model is too large (1.9GB+) to run
+  reliably on a small managed instance. `EMBED_PROVIDER` stays `ollama` independently, since
+  the embedding model is small enough (~274MB) that Ollama can still run it on a managed
+  instance (just one Render manages instead of a VPS you'd patch yourself) — see "Deploying
+  to a live URL".
 - **Heuristic PDF table detection instead of a layout-ML model or a hosted parsing API.**
   Keeps the whole stack open source and dependency-light. Handles tables whose rows wrap
   across multiple physical lines (common in real documents — verified against a real PDF,
