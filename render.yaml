@@ -20,7 +20,7 @@ services:
       - key: OPENAI_COMPATIBLE_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: OPENAI_COMPATIBLE_CHAT_MODEL
-        value: llama-3.1-8b-instant
+        value: openai/gpt-oss-120b
       - key: EMBED_PROVIDER
         value: cohere
       - key: COHERE_EMBED_MODEL
