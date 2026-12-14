@@ -57,10 +57,10 @@ export default function DocumentDetailPage() {
   const activeVersion = versions.find((v) => v.status === "ready");
 
   return (
-    <div className="mx-auto w-full max-w-3xl flex-1 space-y-6 px-6 py-10">
-      <div className="flex items-center justify-between">
+    <div className="mx-auto w-full max-w-3xl flex-1 space-y-6 px-4 py-8 sm:px-6 sm:py-10">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="text-lg font-semibold">Version history</h1>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-2 sm:gap-3">
           <label className="cursor-pointer rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium dark:border-neutral-700">
             Upload new version
             <input type="file" accept=".pdf,.docx,.txt" className="hidden" onChange={onUploadNewVersion} />
@@ -78,13 +78,13 @@ export default function DocumentDetailPage() {
       <div className="space-y-3">
         {versions.map((v) => (
           <div key={v.id} className="rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="font-medium">v{v.versionNumber}</span>{" "}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-medium">v{v.versionNumber}</span>
                 <span className="text-sm text-neutral-500">{v.originalFilename}</span>
-                <span className="ml-2 text-xs text-neutral-400">{new Date(v.createdAt).toLocaleString()}</span>
+                <span className="text-xs text-neutral-400">{new Date(v.createdAt).toLocaleString()}</span>
               </div>
-              <div className="flex items-center gap-3 text-sm">
+              <div className="flex flex-wrap items-center gap-3 text-sm">
                 <span className="text-neutral-500">{v.status}</span>
                 {v.status === "ready" && (
                   <button disabled={busy} onClick={() => onSetActive(v.id)} className="font-medium underline">

@@ -8,6 +8,7 @@ export default function ChatPage() {
   const searchParams = useSearchParams();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState<ChatMessage | null>(null);
   const [input, setInput] = useState("");
@@ -98,11 +99,24 @@ export default function ChatPage() {
     );
   };
 
+  const activeConversation = conversations.find((c) => c.id === activeId);
+
   return (
-    <div className="flex flex-1">
-      <aside className="w-64 shrink-0 border-r border-neutral-200 p-4 dark:border-neutral-800">
+    <div className="relative flex flex-1 overflow-hidden">
+      {sidebarOpen && (
+        <div className="absolute inset-0 z-20 bg-black/30 md:hidden" onClick={() => setSidebarOpen(false)} />
+      )}
+
+      <aside
+        className={`absolute inset-y-0 left-0 z-30 flex w-64 shrink-0 flex-col overflow-y-auto border-r border-neutral-200 bg-white p-4 transition-transform duration-200 dark:border-neutral-800 dark:bg-neutral-950 md:static md:z-auto md:translate-x-0 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
         <button
-          onClick={onNewConversation}
+          onClick={() => {
+            onNewConversation();
+            setSidebarOpen(false);
+          }}
           className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm font-medium dark:border-neutral-700"
         >
           + New chat
@@ -111,7 +125,10 @@ export default function ChatPage() {
           {conversations.map((c) => (
             <div key={c.id} className="group flex items-center justify-between rounded-lg">
               <button
-                onClick={() => setActiveId(c.id)}
+                onClick={() => {
+                  setActiveId(c.id);
+                  setSidebarOpen(false);
+                }}
                 className={`flex-1 truncate rounded-lg px-3 py-2 text-left text-sm ${
                   activeId === c.id ? "bg-neutral-100 dark:bg-neutral-900" : "hover:bg-neutral-50 dark:hover:bg-neutral-900/50"
                 }`}
@@ -121,7 +138,7 @@ export default function ChatPage() {
               </button>
               <button
                 onClick={() => onDeleteConversation(c.id)}
-                className="hidden px-2 text-xs text-red-600 group-hover:block"
+                className="px-2 text-xs text-red-600 opacity-100 md:opacity-0 md:group-hover:opacity-100"
               >
                 ✕
               </button>
@@ -130,8 +147,18 @@ export default function ChatPage() {
         </div>
       </aside>
 
-      <section className="flex flex-1 flex-col">
-        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-6">
+      <section className="flex flex-1 flex-col overflow-hidden">
+        <div className="flex items-center gap-2 border-b border-neutral-200 p-3 dark:border-neutral-800 md:hidden">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium dark:border-neutral-700"
+          >
+            ☰
+          </button>
+          <span className="truncate text-sm font-medium">{activeConversation?.title ?? "Chat"}</span>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-6 sm:px-6">
           {!activeId && (
             <p className="text-sm text-neutral-500">Start a new chat, or pick one from the sidebar.</p>
           )}
@@ -142,7 +169,7 @@ export default function ChatPage() {
           <div ref={bottomRef} />
         </div>
         {activeId && (
-          <form onSubmit={onSend} className="flex gap-3 border-t border-neutral-200 p-4 dark:border-neutral-800">
+          <form onSubmit={onSend} className="flex gap-2 border-t border-neutral-200 p-3 sm:gap-3 sm:p-4 dark:border-neutral-800">
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -152,7 +179,7 @@ export default function ChatPage() {
             <button
               type="submit"
               disabled={sending || !input.trim()}
-              className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-900"
+              className="shrink-0 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-900"
             >
               Send
             </button>
